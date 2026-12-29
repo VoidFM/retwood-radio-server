@@ -13,17 +13,19 @@ globalThis.ScannerAudio = class ScannerAudio {
     this.current = null;
     this.filterEnabled = true;
     this.high = context.createBiquadFilter();
-    this.high.type = 'highpass'; this.high.frequency.value = 260; this.high.Q.value = .707;
+    this.high.type = 'highpass'; this.high.frequency.value = 310; this.high.Q.value = .72;
     this.low = context.createBiquadFilter();
-    this.low.type = 'lowpass'; this.low.frequency.value = 3200; this.low.Q.value = .707;
+    this.low.type = 'lowpass'; this.low.frequency.value = 2950; this.low.Q.value = .72;
     this.presence = context.createBiquadFilter();
-    this.presence.type = 'peaking'; this.presence.frequency.value = 1750; this.presence.Q.value = .85; this.presence.gain.value = 2.2;
+    this.presence.type = 'peaking'; this.presence.frequency.value = 1650; this.presence.Q.value = .82; this.presence.gain.value = 2.6;
+    this.edge = context.createBiquadFilter();
+    this.edge.type = 'peaking'; this.edge.frequency.value = 2350; this.edge.Q.value = 1.05; this.edge.gain.value = 1.1;
     this.compressor = context.createDynamicsCompressor();
-    this.compressor.threshold.value = -26; this.compressor.knee.value = 14;
-    this.compressor.ratio.value = 2.6; this.compressor.attack.value = .004; this.compressor.release.value = .14;
+    this.compressor.threshold.value = -24; this.compressor.knee.value = 10;
+    this.compressor.ratio.value = 3.1; this.compressor.attack.value = .004; this.compressor.release.value = .11;
     this.wet = context.createGain(); this.wet.gain.value = 1;
     this.dry = context.createGain(); this.dry.gain.value = 0;
-    this.high.connect(this.low).connect(this.presence).connect(this.compressor).connect(this.wet).connect(output);
+    this.high.connect(this.low).connect(this.presence).connect(this.edge).connect(this.compressor).connect(this.wet).connect(output);
     this.dry.connect(output);
     this.cues = Object.fromEntries(Object.entries(globalThis.SCANNER_PTT_PCM).map(([key, pcm]) => [key, this.decode(pcm)]));
   }

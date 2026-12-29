@@ -7,5 +7,5 @@
   "dispatchCallsign": "Dispatch",
   "adminPasscode": "CHANGE_ME_ADMIN",
   "password": "CHANGE_ME_NOW",
-  "scannerEnabled": false
+  "scannerEnabled": true
 }

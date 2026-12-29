@@ -33,7 +33,11 @@ Both the full scanner and `/audio-test` play the supplied key-down recording at 
 
 The PTT cues follow the scanner volume control and are added at browser playback, so downloaded WAV files and microphone level readings retain the original server audio. Audio playback must be enabled in each browser.
 
-The browser scanner also has an optional APX/P25-style receive filter. It band-limits and gently compresses voice to improve speech clarity, including dispatch TTS. The filter affects browser scanner playback only; radio clients continue to receive the server's normal PCM stream. The SOS alert is an admin-triggered broadcast from `/dashboard`.
+The browser scanner has an optional APX/P25 receive-speaker filter with a narrow voice band, presence EQ and level control. The filter affects browser playback. Use `/dashboard` to preview and broadcast recorded fire/EMS pager tones or complete simulated dispatch pages to the selected channel; the server sends these as ordinary channel audio so connected radio clients and scanner listeners can receive them. The supplied SOS tone remains available as a separate admin control.
+
+## Scanner and dispatch pages
+
+The managed Render setup enables the public browser scanner by default. Set `RADIO_SCANNER_ENABLED=false` only when you want authenticated radio-only listening. Admin sign-in at `/dashboard` provides Fire and EMS pager-tone previews and server broadcasts, complete simulated page-outs, the supplied SOS alert, radio logs, bans and reset controls. Broadcasts go to radios and scanner listeners on the channel selected in the dashboard.
 
 ## Your channel names
 
