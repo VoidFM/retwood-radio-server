@@ -36,8 +36,8 @@ export function start({file=configFile,port,host,quiet=false}={}){
  if(!process.env.RADIO_SIGNING_SECRET&&!fs.existsSync(keyFile))fs.writeFileSync(keyFile,randomBytes(32),{mode:0o600,flag:'wx'});
  const secret=process.env.RADIO_SIGNING_SECRET?Buffer.from(process.env.RADIO_SIGNING_SECRET):fs.readFileSync(keyFile);
  const protection=new RequestProtection();
- const env={DB,SERVER_CONFIG:null,STATION_KEY:null,SCANNER_HTML:config.scannerEnabled?fs.readFileSync(path.join(root,'public/index.html'),'utf8'):''};
- function refresh(force=false){if(!force&&Date.now()-lastCheck<1000)return;lastCheck=Date.now();const updated=fs.statSync(file).mtimeMs+':'+fs.statSync(config.channelFile).mtimeMs;if(!force&&stamp===updated)return;config=loadConfiguration(file);env.SERVER_CONFIG={id:'metro',name:config.name,channels:config.channels,dispatchCallsign:config.dispatchCallsign||'Dispatch',scannerEnabled:config.scannerEnabled,password_salt:config.passwordSalt,password_hash:config.passwordHash,password_version:parseInt(createHash('sha256').update(config.passwordHash).digest('hex').slice(0,8),16)};env.STATION_KEY=createHmac('sha256',secret).update(config.passwordHash).digest('hex');stamp=updated}
+ const env={DB,SERVER_CONFIG:null,STATION_KEY:null,SOS_ALERT_PCM:fs.readFileSync(path.join(root,'public/audio/sos-alert.pcm')).toString('base64'),DASHBOARD_HTML:fs.readFileSync(path.join(root,'public/dashboard.html'),'utf8'),SCANNER_HTML:config.scannerEnabled?fs.readFileSync(path.join(root,'public/index.html'),'utf8'):''};
+ function refresh(force=false){if(!force&&Date.now()-lastCheck<1000)return;lastCheck=Date.now();const updated=fs.statSync(file).mtimeMs+':'+fs.statSync(config.channelFile).mtimeMs;if(!force&&stamp===updated)return;config=loadConfiguration(file);env.SERVER_CONFIG={id:'metro',name:config.name,channels:config.channels,dispatchCallsign:config.dispatchCallsign||'Dispatch',adminPasscode:process.env.ADMIN_PASSCODE||config.adminPasscode,scannerEnabled:config.scannerEnabled,password_salt:config.passwordSalt,password_hash:config.passwordHash,password_version:parseInt(createHash('sha256').update(config.passwordHash).digest('hex').slice(0,8),16)};env.STATION_KEY=createHmac('sha256',secret).update(config.passwordHash).digest('hex');stamp=updated}
  refresh(true);
  const pending=new Set();const context={waitUntil(p){pending.add(p);p.catch(e=>console.error('Background task:',e.message)).finally(()=>pending.delete(p))}};
  const listener=async(req,res)=>{
@@ -59,7 +59,7 @@ export function start({file=configFile,port,host,quiet=false}={}){
    if(config.scannerEnabled&&(pathname==='/audio-test'||pathname==='/audio-test.html')&&req.method==='GET'){
     res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'"});res.end(fs.readFileSync(path.join(root,'public/audio-test.html'),'utf8'));return;
    }
-   const scannerAssets={'/scanner-audio.js':'text/javascript; charset=utf-8','/ptt-cues.js':'text/javascript; charset=utf-8','/ptt-key.wav':'audio/wav','/ptt-release.wav':'audio/wav'};
+   const scannerAssets={'/scanner-audio.js':'text/javascript; charset=utf-8','/ptt-cues.js':'text/javascript; charset=utf-8','/ptt-key.wav':'audio/wav','/ptt-release.wav':'audio/wav','/audio/radio-key-down.mp3':'audio/mpeg','/audio/radio-key-up.mp3':'audio/mpeg'};
    if(config.scannerEnabled&&req.method==='GET'&&Object.hasOwn(scannerAssets,pathname)){
     res.writeHead(200,{'content-type':scannerAssets[pathname],'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(fs.readFileSync(path.join(root,'public',pathname.slice(1))));return;
    }

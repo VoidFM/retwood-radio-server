@@ -17,26 +17,28 @@ assert.equal(clientAddress(proxyRequest,false),'127.0.0.1');assert.equal(clientA
 console.log('PASS bounded client memory, rate refill, login throttling, global/per-client concurrency and forwarded-address spoof resistance');
 
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'radio-protected-test-'));
-const environment={RADIO_NAME:'Managed Test',RADIO_PASSWORD:'private-test-password-47',RADIO_SIGNING_SECRET:'a-test-only-stable-signing-secret-at-least-32-chars'};
+const environment={RADIO_NAME:'Managed Test',RADIO_PASSWORD:'private-test-password-47',RADIO_SIGNING_SECRET:'a-test-only-stable-signing-secret-at-least-32-chars',ADMIN_PASSCODE:'654321'};
 const oldSecret=process.env.RADIO_SIGNING_SECRET;process.env.RADIO_SIGNING_SECRET=environment.RADIO_SIGNING_SECRET;
 let app;
 try{
  const file=configureManaged({directory:dir,environment}),original=fs.readFileSync(file,'utf8');
- assert(!original.includes(environment.RADIO_PASSWORD));assert(!original.includes(environment.RADIO_SIGNING_SECRET));assert.equal(fs.statSync(file).mode&0o777,0o600);
+ assert(!original.includes(environment.RADIO_PASSWORD));assert(!original.includes(environment.RADIO_SIGNING_SECRET));if(process.platform!=='win32')assert.equal(fs.statSync(file).mode&0o777,0o600);
  configureManaged({directory:dir,environment});assert.equal(fs.readFileSync(file,'utf8'),original);
  app=start({file,port:0,host:'127.0.0.1',quiet:true});await new Promise(r=>app.server.once('listening',r));let origin='http://127.0.0.1:'+app.server.address().port;
  const request=(route,{token,body,raw,method=body||raw?'POST':'GET',headers={}}={})=>fetch(origin+route,{method,headers:{...(token?{authorization:'Bearer '+token}:{}),...(body?{'content-type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):raw});
  const json=async(route,options)=>{const r=await request(route,options);const data=await r.json();assert(r.ok,JSON.stringify(data));return data};
- for(const route of ['/','/audio-test','/audio-test.html','/scanner-audio.js','/ptt-cues.js','/ptt-key.wav','/audio/fire-tone.wav','/api/pair','/api/pair-code','/api/page','/api/recordings/'+randomUUID()+'.wav'])assert.equal((await request(route)).status,404,route);
+  for(const route of ['/','/audio-test','/audio-test.html','/scanner-audio.js','/ptt-cues.js','/ptt-key.wav','/audio/radio-key-down.mp3','/audio/radio-key-up.mp3','/audio/fire-tone.wav','/api/pair','/api/pair-code','/api/page','/api/recordings/'+randomUUID()+'.wav'])assert.equal((await request(route)).status,404,route);
+  assert.equal((await request('/dashboard')).status,200);
  for(const route of ['/api/catalog','/api/feed?channel=0&after=0','/api/status','/api/radio/me'])assert.equal((await request(route)).status,401,route);
- const a=await json('/api/radio/login',{body:{password:environment.RADIO_PASSWORD,callsign:'Engine 12',station:randomUUID()}}),b=await json('/api/radio/login',{body:{password:environment.RADIO_PASSWORD,callsign:'Medic 4',station:randomUUID()}});
+  const admin=await json('/api/admin/login',{body:{passcode:environment.ADMIN_PASSCODE}}),a=await json('/api/radio/login',{body:{password:environment.RADIO_PASSWORD,callsign:'Engine 12',station:randomUUID()}}),b=await json('/api/radio/login',{body:{password:environment.RADIO_PASSWORD,callsign:'Medic 4',station:randomUUID()}});
+  const sos=await json('/api/admin/sos',{token:admin.token,body:{channel:1}}),sosFeed=await json('/api/feed?channel=1&catchup=1200',{token:a.token});assert.equal(sosFeed.packets[0].tx,sos.id);assert.equal(sosFeed.packets[0].kind,'tone');const sosWav=Buffer.from(await(await request('/api/admin/recording/'+sos.id+'.wav',{token:admin.token})).arrayBuffer()),sosPcm=fs.readFileSync(new URL('./public/audio/sos-alert.pcm',import.meta.url));assert.equal(sosWav.subarray(44).compare(sosPcm),0);
  assert.equal(a.server.scannerEnabled,false);assert.equal((await json('/api/catalog',{token:a.token})).channels.length,48);
  assert.equal((await request('/api/page',{token:a.token,body:{preset:'fire-tone',channel:0}})).status,404);
  const tx=await json('/api/tx',{token:a.token,body:{channel:0}}),samples=new Int16Array(1600).fill(2400);
  assert((await request('/api/tx/'+tx.id+'/packets?seq=0',{token:a.token,raw:samples})).ok);
  assert.equal((await request('/api/feed?channel=0&after=0')).status,401);
  const feed=await json('/api/feed?channel=0&after=0',{token:b.token});assert.equal(feed.packets[0].label,'Engine 12');assert.equal(Buffer.from(feed.packets[0].pcm,'base64').compare(Buffer.from(samples.buffer)),0);
- assert.equal((await json('/api/feed?channel=1&after=0',{token:b.token})).packets.length,0);
+  assert((await json('/api/feed?channel=1&after=0',{token:b.token})).packets.some(packet=>packet.tx===sos.id));
  await json('/api/tx/'+tx.id+'/end',{token:a.token,body:{}});
  const oversized=await request('/api/tx',{token:a.token,raw:Buffer.alloc(16385)});assert.equal(oversized.status,413);
  assert.equal((await request('/api/catalog',{headers:{authorization:'Bearer '+ 'x'.repeat(10000)}})).status,431);

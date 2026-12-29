@@ -129,3 +129,9 @@ The drawing/input region is generated at the window's display size from the orig
 Validation includes a real desktop capture over a solid-color test window, with the radio renderer deliberately forced to opaque black. Pixels outside the radio continue to show the underlying test window. Earlier image-alpha-only checks could not detect a desktop compositor presenting transparent buffers as black.
 https://www.electronjs.org/docs/latest/api/base-window#winsetshaperects-windows-linux-experimental
 https://www.electronjs.org/docs/latest/tutorial/custom-window-styles#limitations
+
+## User-supplied radio samples and browser receive filter
+
+`002.mp3` and `119.mp3` were supplied by the user as key-down and key-up recordings; the browser scanner loads them as its receiver PTT cues. `095.mp3` was supplied as the SOS alert, downsampled to 8 kHz mono PCM for the authenticated dashboard broadcast. `080.mp3` and `082.mp3` were supplied as audio references for tuning the browser receive filter.
+
+The optional scanner filter uses a 260 Hz high-pass, 3.2 kHz low-pass, a small 1.75 kHz presence boost, and gentle compression. It is a narrowband P25/APX-style browser playback effect, not Motorola proprietary processing or a P25 codec implementation. It improves browser playback intelligibility for voice and synthesized dispatch audio; the server's ordinary radio PCM stream remains unchanged.

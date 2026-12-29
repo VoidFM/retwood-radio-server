@@ -11,7 +11,49 @@ globalThis.ScannerAudio = class ScannerAudio {
     this.nextTime = 0;
     this.calls = new Map();
     this.current = null;
+    this.filterEnabled = true;
+    this.high = context.createBiquadFilter();
+    this.high.type = 'highpass'; this.high.frequency.value = 260; this.high.Q.value = .707;
+    this.low = context.createBiquadFilter();
+    this.low.type = 'lowpass'; this.low.frequency.value = 3200; this.low.Q.value = .707;
+    this.presence = context.createBiquadFilter();
+    this.presence.type = 'peaking'; this.presence.frequency.value = 1750; this.presence.Q.value = .85; this.presence.gain.value = 2.2;
+    this.compressor = context.createDynamicsCompressor();
+    this.compressor.threshold.value = -26; this.compressor.knee.value = 14;
+    this.compressor.ratio.value = 2.6; this.compressor.attack.value = .004; this.compressor.release.value = .14;
+    this.wet = context.createGain(); this.wet.gain.value = 1;
+    this.dry = context.createGain(); this.dry.gain.value = 0;
+    this.high.connect(this.low).connect(this.presence).connect(this.compressor).connect(this.wet).connect(output);
+    this.dry.connect(output);
     this.cues = Object.fromEntries(Object.entries(globalThis.SCANNER_PTT_PCM).map(([key, pcm]) => [key, this.decode(pcm)]));
+  }
+
+  async loadCues(urls = {}) {
+    if (!this.cuesReady) this.cuesReady = (async () => {
+      for (const [name, url] of Object.entries(urls)) {
+        const response = await fetch(url, {cache: 'force-cache'});
+        if (!response.ok) throw new Error('Could not load radio sound: ' + name);
+        this.cues[name] = await this.context.decodeAudioData(await response.arrayBuffer());
+      }
+      return true;
+    })();
+    return this.cuesReady;
+  }
+
+  setRadioFilter(enabled) {
+    this.filterEnabled = !!enabled;
+    const at = this.context.currentTime, ramp = .025;
+    this.wet.gain.cancelScheduledValues(at); this.dry.gain.cancelScheduledValues(at);
+    this.wet.gain.setTargetAtTime(this.filterEnabled ? 1 : 0, at, ramp);
+    this.dry.gain.setTargetAtTime(this.filterEnabled ? 0 : 1, at, ramp);
+  }
+
+  playCue(name) {
+    const cue = this.cues[name];
+    if (!cue) return false;
+    const call = {sources: new Set()};
+    this.schedule(cue, this.context.currentTime + .02, call, name);
+    return true;
   }
 
   decode(pcm) {
@@ -28,7 +70,8 @@ globalThis.ScannerAudio = class ScannerAudio {
   schedule(buffer, at, call, type) {
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.output);
+    source.connect(this.high);
+    source.connect(this.dry);
     this.sources.add(source);
     call.sources.add(source);
     source.onended = () => {this.sources.delete(source); call.sources.delete(source); source.disconnect()};

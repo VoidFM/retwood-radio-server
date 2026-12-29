@@ -1,12 +1,12 @@
 # Retwood APX 8000 standalone server
 
-Copy this entire folder onto the machine where you want to host your radio server. One running folder is one server. Its password, callsigns, channels, recordings and scanner belong to that instance. There is no browser server-management or server-creation panel.
+Copy this entire folder onto the machine where you want to host your radio server. One running folder is one server. Its password, callsigns, channels, recordings, scanner and admin dashboard belong to that instance.
 
 Requires Node.js 22.13+ (Node.js 22 or 24 LTS). No npm dependencies or database installation are needed.
 
 ## Free managed hosting
 
-For hosting that runs away from your computer, follow [HOST-ON-RENDER.md](HOST-ON-RENDER.md). The included Render Free blueprint uses `managed.mjs`, private environment credentials and radio-only access. It disables scanner pages, public audio, recordings and browser dispatch. Free-plan sleep, storage and usage limits are documented there. Retwood APX 8000 2.4.0 or newer is required for authenticated reception.
+For hosting that runs away from your computer, follow [HOST-ON-RENDER.md](HOST-ON-RENDER.md). The included Render Free blueprint uses `managed.mjs` and private environment credentials. The passcode-protected `/dashboard` shows active radios and recent audio logs, manages callsign/IP bans, and resets activity. Free-plan sleep, storage and usage limits are documented there. Retwood APX 8000 2.4.0 or newer is required for authenticated reception.
 
 ## First start
 
@@ -29,9 +29,11 @@ Open `http://127.0.0.1:8080/audio-test` locally, or `/audio-test` on your public
 
 ## Scanner PTT sounds
 
-Both the full scanner and `/audio-test` play a brief P25-styled Motorola key-up cue once when a transmission starts, then a release cue after its last buffered speech sample. Dispatch broadcasts, local dispatch previews and history playback use the same cues. Automatic scanning holds the channel until the audio tail finishes. Stop or a manual channel change clears pending speech and cues together.
+Both the full scanner and `/audio-test` play the supplied key-down recording at transmission start and the supplied key-up recording after its last buffered speech sample. The earlier bundled cues remain as a fallback if the supplied clips cannot load. Dispatch broadcasts, local dispatch previews and history playback use the same cues. Automatic scanning holds the channel until the audio tail finishes. Stop or a manual channel change clears pending speech and cues together.
 
-The clips are bundled, rendered through the radio's actual IMBE codec at build time, and follow the scanner volume control. They are custom effects based on recorded radio sounds, not a universal P25 receiver tone. They are added at browser playback, so downloaded WAV files and microphone level readings retain the original server audio. Audio playback must be enabled in each browser.
+The PTT cues follow the scanner volume control and are added at browser playback, so downloaded WAV files and microphone level readings retain the original server audio. Audio playback must be enabled in each browser.
+
+The browser scanner also has an optional APX/P25-style receive filter. It band-limits and gently compresses voice to improve speech clarity, including dispatch TTS. The filter affects browser scanner playback only; radio clients continue to receive the server's normal PCM stream. The SOS alert is an admin-triggered broadcast from `/dashboard`.
 
 ## Your channel names
 

@@ -15,7 +15,7 @@ async function signature(env,value){const key=await crypto.subtle.importKey('raw
 const secureEqual=(a,b)=>{if(a.length!==b.length)return false;let n=0;for(let i=0;i<a.length;i++)n|=a.charCodeAt(i)^b.charCodeAt(i);return n===0};
 const slugOf=value=>{const s=String(value||'metro');if(!/^[a-z0-9][a-z0-9-]{1,39}$/.test(s))fail('Use a valid server address');return s};
 async function serverInfo(env,id){if(id!=='metro')fail('Server not found',404);return env.SERVER_CONFIG}
-async function catalogFor(env,server){return {server:{id:'metro',name:server.name,scannerEnabled:server.scannerEnabled!==false},channels:server.channels,presets:PRESETS.map(({pcm,...p})=>p)}}
+async function catalogFor(env,server){const presets=PRESETS.map(({pcm,...p})=>p);if(env.SOS_ALERT_PCM)presets.push({id:'sos-alert',title:'SOS Alert',kind:'tone',description:'User-provided SOS alert tone.'});return {server:{id:'metro',name:server.name,scannerEnabled:server.scannerEnabled!==false},channels:server.channels,presets}}
 async function passwordHash(password,salt){const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytesOf(salt),iterations:100000,hash:'SHA-256'},key,256);return base64(new Uint8Array(bits))}
 async function setPassword(password){if(typeof password!=='string'||password.length<10||password.length>128)fail('Use a server password between 10 and 128 characters');const salt=base64(crypto.getRandomValues(new Uint8Array(16)));return {salt,hash:await passwordHash(password,salt)}}
 async function signedToken(env,prefix){return prefix+'.'+await signature(env,prefix)}
@@ -34,7 +34,8 @@ async function authorized(request,env,server='metro',{listen=false}={}){
   if(p[0]==='radio'&&p.length===7&&p[2]===server){
    const network=await serverInfo(env,server);if(Number(p[3])!==network.password_version)fail('Server password changed. Please sign in again.',401);
    let identity;try{identity=JSON.parse(new TextDecoder().decode(bytesOf(p[4])))}catch{fail('Invalid radio login',401)};
-   return {role:'radio',actor:'radio:'+identity.station,station:identity.station,callsign:identity.callsign};
+    if(await env.DB.prepare("SELECT id FROM bans WHERE active=1 AND ((type='callsign' AND lower(value)=lower(?)) OR (type='ip' AND lower(value)=lower(?))) LIMIT 1").bind(identity.callsign,request.headers.get('cf-connecting-ip')||'unknown').first())fail('This radio is banned',403);
+    return {role:'radio',actor:'radio:'+identity.station,station:identity.station,callsign:identity.callsign};
   }
  }
  fail('Sign in to your server to transmit',401);
@@ -44,13 +45,14 @@ async function serverRoutes(request,env,url,now){
  const path=url.pathname;
  if(['/api/radio/login','/api/scanner/login'].includes(path)&&request.method==='POST'){
   const id=slugOf(url.searchParams.get('server')),server=await serverInfo(env,id),b=await body(request);await rateLimit(request,env,'login:'+id,20);
+  const loginIp=request.headers.get('cf-connecting-ip')||'unknown';if(await env.DB.prepare("SELECT id FROM bans WHERE type='ip' AND lower(value)=lower(?) AND active=1").bind(loginIp).first())fail('This IP address is banned',403);
   if(!server.password_hash)fail('The host must set this server’s password before radios can join.',503);
   if(typeof b.password!=='string'||b.password.length>128||!secureEqual(await passwordHash(b.password,server.password_salt),server.password_hash))fail('Server address or password is incorrect',401);
   if(path==='/api/scanner/login'){
    const prefix='listener.'+(now+86400000)+'.'+id+'.'+server.password_version+'.'+crypto.randomUUID();
    return json({token:await signedToken(env,prefix),...await catalogFor(env,server)});
   }
-  const callsign=String(b.callsign||'').trim();if(!/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,23}$/.test(callsign))fail('Enter a callsign using 1–24 letters, numbers, spaces or . _ / -');
+  const callsign=String(b.callsign||'').trim();if(!/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,23}$/.test(callsign))fail('Enter a callsign using 1–24 letters, numbers, spaces or . _ / -');if(await env.DB.prepare("SELECT id FROM bans WHERE type='callsign' AND lower(value)=lower(?) AND active=1").bind(callsign).first())fail('This callsign is banned',403);
   const station=clean(b.station);if(!/^[a-f0-9-]{36}$/.test(station))fail('Invalid radio ID');
   const identity=base64(new TextEncoder().encode(JSON.stringify({station,callsign}))),prefix='radio.'+(now+86400000)+'.'+id+'.'+server.password_version+'.'+identity+'.'+crypto.randomUUID();
   return json({token:await signedToken(env,prefix),callsign,...await catalogFor(env,server)});
@@ -61,24 +63,39 @@ async function serverRoutes(request,env,url,now){
  return null;
 }
 async function rateLimit(request,env,scope,max){const now=Date.now(),bucket=await signature(env,scope+':'+(request.headers.get('cf-connecting-ip')||'unknown')+':'+Math.floor(now/900000));const row=await env.DB.prepare('INSERT INTO rate_limits(id,count,expires_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET count=count+1 RETURNING count').bind(bucket,now+900000).first();if(row.count>max)fail('Too many attempts. Try again in 15 minutes.',429)}
+async function adminAuthorized(request,env){const token=request.headers.get('authorization')?.replace(/^Bearer /,'')||'',parts=token.split('.');if(parts.length!==3||parts[0]!=='admin'||Number(parts[1])<Date.now()||parts[2]!==await signature(env,parts.slice(0,2).join('.')))fail('Admin sign in required',401)}
+async function adminRoutes(request,env,url,now){const path=url.pathname;
+ if(path==='/api/admin/login'&&request.method==='POST'){const b=await body(request);await rateLimit(request,env,'admin-login',8);const expected=String(env.SERVER_CONFIG.adminPasscode||'');if(!expected||typeof b.passcode!=='string'||!secureEqual(b.passcode,expected))fail('Admin passcode is incorrect',401);const prefix='admin.'+(now+3600000);return json({token:await signedToken(env,prefix)})}
+ if(!['/api/admin/overview','/api/admin/bans','/api/admin/unban','/api/admin/reset','/api/admin/sos'].includes(path)&&!/^\/api\/admin\/recording\/[a-f0-9-]{36}\.wav$/.test(path))fail('Not found',404);
+ await adminAuthorized(request,env);
+ if(path==='/api/admin/overview'&&request.method==='GET')return json({channels:env.SERVER_CONFIG.channels,radios:results(await env.DB.prepare('SELECT id,label,ip,seen_at AS seenAt FROM stations WHERE seen_at>? ORDER BY seen_at DESC LIMIT 250').bind(now-30000).all()),transmissions:results(await env.DB.prepare('SELECT id,channel,label,kind,ip,started_at AS startedAt,ended_at,canceled,byte_count FROM transmissions ORDER BY started_at DESC LIMIT 100').all()).map(r=>({...r,...meta(r,now)})),bans:results(await env.DB.prepare('SELECT id,type,value,reason,created_at FROM bans WHERE active=1 ORDER BY created_at DESC').all()),banLogs:results(await env.DB.prepare('SELECT action,type,value,reason,created_at FROM ban_logs ORDER BY created_at DESC LIMIT 250').all())});
+ if(path==='/api/admin/bans'&&request.method==='POST'){const b=await body(request),type=String(b.type||''),value=String(b.value||'').trim(),reason=clean(b.reason,'',200);if(!['callsign','ip'].includes(type)||!value||value.length>64)fail('Enter a valid callsign or IP address');if(type==='ip'&&!/^[0-9a-fA-F:.]{2,45}$/.test(value))fail('Enter a valid IP address');if(type==='callsign'&&!/^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,23}$/.test(value))fail('Enter a valid callsign');const exists=await env.DB.prepare('SELECT id FROM bans WHERE type=? AND lower(value)=lower(?) AND active=1').bind(type,value).first();if(exists)fail('That ban is already active',409);await env.DB.batch([env.DB.prepare('INSERT INTO bans(type,value,reason,created_at) VALUES(?,?,?,?)').bind(type,value,reason,now),env.DB.prepare('INSERT INTO ban_logs(action,type,value,reason,created_at) VALUES(?,?,?,?,?)').bind('ban',type,value,reason,now)]);if(type==='ip')await env.DB.prepare('DELETE FROM stations WHERE ip=?').bind(value).run();else await env.DB.prepare('DELETE FROM stations WHERE lower(label)=lower(?)').bind(value).run();return json({banned:true},201)}
+ if(path==='/api/admin/unban'&&request.method==='POST'){const b=await body(request),id=Number(b.id),ban=await env.DB.prepare('SELECT id,type,value,reason FROM bans WHERE id=? AND active=1').bind(id).first();if(!ban)fail('Active ban not found',404);await env.DB.batch([env.DB.prepare('UPDATE bans SET active=0 WHERE id=?').bind(id),env.DB.prepare('INSERT INTO ban_logs(action,type,value,reason,created_at) VALUES(?,?,?,?,?)').bind('unban',ban.type,ban.value,ban.reason,now)]);return json({unbanned:true})}
+ if(path==='/api/admin/reset'&&request.method==='POST'){await env.DB.batch([env.DB.prepare('DELETE FROM transmissions').bind(),env.DB.prepare('DELETE FROM stations').bind(),env.DB.prepare('DELETE FROM floors').bind(),env.DB.prepare('DELETE FROM pairing').bind()]);return json({reset:true})}
+ if(path==='/api/admin/sos'&&request.method==='POST'){if(!env.SOS_ALERT_PCM)fail('SOS alert audio is not configured',503);const b=await body(request),pcm=bytesOf(env.SOS_ALERT_PCM),channel=channelOf(b.channel),tx=await begin(env,{channel,station:'dispatch',label:env.SERVER_CONFIG.dispatchCallsign||'Dispatch',kind:'tone',title:'SOS Alert',duration:pcm.length/16000},'metro','admin',request.headers.get('cf-connecting-ip')||'unknown'),statements=[];let seq=0;for(let offset=0;offset<pcm.length;offset+=3200){const chunk=pcm.slice(offset,offset+3200);statements.push(env.DB.prepare('INSERT INTO packets(tx_id,channel,seq,available_at,pcm,server_id) VALUES(?,?,?,?,?,?)').bind(tx.id,channel,seq++,tx.startedAt+offset/16,chunk.buffer,'metro'))}await env.DB.batch(statements);await env.DB.prepare('UPDATE transmissions SET ended_at=?,last_at=?,last_seq=?,byte_count=? WHERE id=?').bind(tx.startedAt+pcm.length/16,now,seq-1,pcm.length,tx.id).run();return json({...tx,duration:pcm.length/16000},201)}
+ const clip=path.match(/^\/api\/admin\/recording\/([a-f0-9-]{36})\.wav$/);if(clip&&request.method==='GET'){const tx=await env.DB.prepare('SELECT * FROM transmissions WHERE id=?').bind(clip[1]).first();if(!tx)fail('Radio log has expired',404);const rows=results(await env.DB.prepare('SELECT pcm FROM packets WHERE tx_id=? ORDER BY seq').bind(tx.id).all());if(!rows.length)fail('Audio clip has expired',404);const arrays=rows.map(r=>new Uint8Array(r.pcm)),joined=new Uint8Array(arrays.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of arrays){joined.set(a,offset);offset+=a.length}return new Response(wave(joined),{headers:{'content-type':'audio/wav','cache-control':'no-store','content-disposition':'inline; filename="radio-'+tx.id+'.wav"'}})}
+ fail('Not found',404);
+}
 
 async function body(request){if(Number(request.headers.get('content-length'))>16384)fail('Request too large',413);try{return await request.json()}catch{fail('Invalid request')}}
 function meta(row,now=Date.now()){
  const ended=row.ended_at??(row.last_at<now-10000?row.last_at:null);
  return {id:row.id,channel:row.channel,station:row.station,label:row.label,kind:row.kind,title:row.title,startedAt:row.started_at,endedAt:ended,lastSeq:row.last_seq,active:!row.canceled&&(ended===null||ended>now),canceled:!!row.canceled,duration:row.byte_count/16000,recording:'/api/recordings/'+row.id+'.wav?server='+encodeURIComponent(row.server_id||'metro')};
 }
-async function begin(env,data,server='metro',owner=null){
+async function begin(env,data,server='metro',owner=null,ip='unknown'){
  const channel=channelOf(data.channel),now=Date.now(),id=crypto.randomUUID(),kind=clean(data.kind,'voice'),label=clean(data.label,'Field Radio'),station=clean(data.station,'dispatch');
  const lease=data.duration?Math.ceil(data.duration*1000)+3000:10000;
  const batch=await env.DB.batch([
   env.DB.prepare('INSERT INTO floors(server_id,channel,tx_id,lease_until) VALUES(?,?,?,?) ON CONFLICT(server_id,channel) DO UPDATE SET tx_id=excluded.tx_id,lease_until=excluded.lease_until WHERE floors.lease_until<? RETURNING tx_id').bind(server,channel,id,now+lease,now),
-  env.DB.prepare('INSERT INTO transmissions(id,channel,station,label,kind,title,started_at,last_at,server_id,owner) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM floors WHERE server_id=? AND channel=? AND tx_id=?)').bind(id,channel,station,label,kind,clean(data.title,kind==='voice'?'Voice transmission':label),now,now,server,owner,server,channel,id)
+  env.DB.prepare('INSERT INTO transmissions(id,channel,station,label,kind,title,started_at,last_at,server_id,owner,ip) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM floors WHERE server_id=? AND channel=? AND tx_id=?)').bind(id,channel,station,label,kind,clean(data.title,kind==='voice'?'Voice transmission':label),now,now,server,owner,ip,server,channel,id)
  ]);
  if(!results(batch[0]).some(r=>r.tx_id===id))fail('Channel is busy. Wait for the transmission to finish.',409);
  return {id,channel,startedAt:now};
 }
 async function handle(request,env,ctx){
  const url=new URL(request.url),path=url.pathname,now=Date.now();
+ if(path==='/dashboard'&&request.method==='GET')return new Response(env.DASHBOARD_HTML,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"}});
+ if(path.startsWith('/api/admin/')){if(!env.DB)fail('Admin storage is not configured',503);return adminRoutes(request,env,url,now)}
  if(env.SERVER_CONFIG?.scannerEnabled===false){
   const read=request.method==='GET'&&['/api/radio/me','/api/catalog','/api/status','/api/feed'].includes(path);
   const write=request.method==='POST'&&(['/api/station','/api/tx'].includes(path)||/^\/api\/tx\/[a-f0-9-]{36}\/(packets|end|cancel)$/.test(path));
@@ -106,7 +123,7 @@ async function handle(request,env,ctx){
  if(path==='/api/station'&&request.method==='POST'){
   const auth=await authorized(request,env,server);if(!['station','radio'].includes(auth.role))fail('Radio access required',403);const b=await body(request);if(auth.role==='radio'){b.station=auth.station;b.label=auth.callsign}
   if(b.online===false){await env.DB.prepare('DELETE FROM stations WHERE id=? AND server_id=?').bind(clean(b.station),server).run();return json({connected:false})}
-  await env.DB.prepare('INSERT INTO stations(id,label,seen_at,server_id) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,seen_at=excluded.seen_at,server_id=excluded.server_id').bind(clean(b.station),clean(b.label,'Field Radio'),now,server).run();
+   await env.DB.prepare('INSERT INTO stations(id,label,seen_at,server_id,ip) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,seen_at=excluded.seen_at,server_id=excluded.server_id,ip=excluded.ip').bind(clean(b.station),clean(b.label,'Field Radio'),now,server,request.headers.get('cf-connecting-ip')||'unknown').run();
   if(Math.random()<.05)ctx.waitUntil(env.DB.batch([
    env.DB.prepare('DELETE FROM transmissions WHERE id IN(SELECT id FROM transmissions WHERE started_at<? LIMIT 50)').bind(now-86400000),
    env.DB.prepare('DELETE FROM pairing WHERE expires_at<?').bind(now),
@@ -145,7 +162,7 @@ async function handle(request,env,ctx){
   return new Response(wave(joined),{headers:{'content-type':'audio/wav','cache-control':tx.ended_at&&tx.ended_at<now?'public,max-age=300':'no-store','content-disposition':'inline; filename="radio-'+tx.id+'.wav"'}});
  }
  if(path==='/api/tx'&&request.method==='POST'){
-  const auth=await authorized(request,env,server),b=await body(request);if(auth.role==='radio'){b.station=auth.station;b.label=auth.callsign}return json(await begin(env,{...b,kind:'voice'},server,auth.actor),201);
+   const auth=await authorized(request,env,server),b=await body(request);if(auth.role==='radio'){b.station=auth.station;b.label=auth.callsign}return json(await begin(env,{...b,kind:'voice'},server,auth.actor,request.headers.get('cf-connecting-ip')||'unknown'),201);
  }
  const packet=path.match(/^\/api\/tx\/([a-f0-9-]{36})\/packets$/);
  if(packet&&request.method==='POST'){
@@ -165,8 +182,8 @@ async function handle(request,env,ctx){
   await env.DB.batch([env.DB.prepare('UPDATE transmissions SET ended_at=?,canceled=? WHERE id=?').bind(now,canceled,end[1]),env.DB.prepare('DELETE FROM floors WHERE tx_id=?').bind(end[1])]);return json({ended:true});
  }
  if(path==='/api/page'&&request.method==='POST'){
-  const auth=await authorized(request,env,server);const b=await body(request),preset=PRESETS.find(p=>p.id===b.preset);if(!preset)fail('Choose an alert or incident type');
-  const pcm=bytesOf(AUDIO[preset.id]),tx=await begin(env,{channel:b.channel,station:'dispatch',label:env.SERVER_CONFIG.dispatchCallsign||'Dispatch',kind:preset.kind,title:preset.title,duration:pcm.length/16000},server,auth.actor);
+  const auth=await authorized(request,env,server);const b=await body(request),preset=PRESETS.find(p=>p.id===b.preset)||(b.preset==='sos-alert'&&env.SOS_ALERT_PCM?{id:'sos-alert',title:'SOS Alert',kind:'tone'}:null);if(!preset)fail('Choose an alert or incident type');
+  const pcm=bytesOf(preset.id==='sos-alert'?env.SOS_ALERT_PCM:AUDIO[preset.id]),tx=await begin(env,{channel:b.channel,station:'dispatch',label:env.SERVER_CONFIG.dispatchCallsign||'Dispatch',kind:preset.kind,title:preset.title,duration:pcm.length/16000},server,auth.actor,request.headers.get('cf-connecting-ip')||'unknown');
   const statements=[];let seq=0;for(let offset=0;offset<pcm.length;offset+=3200){const chunk=pcm.slice(offset,offset+3200);statements.push(env.DB.prepare('INSERT INTO packets(tx_id,channel,seq,available_at,pcm,server_id) VALUES(?,?,?,?,?,?)').bind(tx.id,tx.channel,seq++,tx.startedAt+offset/16,chunk.buffer,server))}
   for(let i=0;i<statements.length;i+=40)await env.DB.batch(statements.slice(i,i+40));
   await env.DB.prepare('UPDATE transmissions SET ended_at=?,last_at=?,last_seq=?,byte_count=? WHERE id=?').bind(tx.startedAt+pcm.length/16,now,seq-1,pcm.length,tx.id).run();return json({...tx,duration:pcm.length/16000},201);
