@@ -37,7 +37,7 @@ The browser scanner has an optional APX/P25 receive-speaker filter with a narrow
 
 ## Scanner and dispatch pages
 
-The managed Render setup enables the public browser scanner by default. Set `RADIO_SCANNER_ENABLED=false` only when you want authenticated radio-only listening. Admin sign-in at `/dashboard` provides Fire and EMS pager-tone previews and server broadcasts, complete simulated page-outs, the supplied SOS alert, radio logs, bans and reset controls. Broadcasts go to radios and scanner listeners on the channel selected in the dashboard.
+The managed Render setup enables the public browser scanner by default. Set `RADIO_SCANNER_ENABLED=false` only when you want authenticated radio-only listening. Admin sign-in at `/dashboard` provides Fire and EMS tone selection, a Dispatch callsign PTT button, a typed script field, local speech preview, the supplied SOS alert, radio logs, bans and reset controls. The browser asks for microphone access when PTT is pressed and streams the operator voice to radios and scanner listeners on the selected channel. The speech preview plays only on the dashboard device; read the typed script into PTT to transmit it. Send the selected tone first, wait for it to finish, then press PTT because each channel permits one active transmission.
 
 ## Your channel names
 

@@ -12,7 +12,7 @@ This project runs the Berkshire County Radio service and serves its radio API an
 
 ## Dashboard
 
-The dashboard shows connected radios and their IP addresses, recent radio activity and short audio clips. Use Bans to block callsigns or IP addresses, Ban Logs to review ban and unban actions, and Admin to reset activity, broadcast the supplied SOS alert, preview recorded fire/EMS pager tones, or send a full simulated page-out to the selected channel. Connected radios and scanner listeners on that channel receive the audio. IP addresses and audio clips are available only after admin sign-in. Audio and presence use the existing short rolling buffer and are cleared by Render restarts and sleep.
+The dashboard shows connected radios and their IP addresses, recent radio activity and short audio clips. Use Bans to block callsigns or IP addresses, Ban Logs to review ban and unban actions, and Admin for the Dispatch PTT, tone broadcast, SOS alert, and reset controls. The Dispatch PTT requests microphone access and transmits live voice as the Dispatch callsign. The text field is a script with local speech preview; read it into PTT to send it. Select Fire or EMS, send the tone, wait for it to finish, then hold PTT. Connected radios and scanner listeners on that channel receive the audio. IP addresses and audio clips are available only after admin sign-in. Audio and presence use the existing short rolling buffer and are cleared by Render restarts and sleep.
 
 The Render blueprint enables the public browser scanner by default. Set `RADIO_SCANNER_ENABLED=false` in Render only if you want authenticated radio-only listening.
 
